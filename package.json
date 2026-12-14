@@ -1,0 +1,21 @@
+{
+  "name": "ai-learning-companion",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend",
+    "extension"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=@alc/shared run build",
+    "build:backend": "npm --workspace=@alc/backend run build",
+    "build:frontend": "npm --workspace=@alc/frontend run build",
+    "build:extension": "npm --workspace=@alc/extension run build",
+    "build": "npm run build:shared && npm run build:backend && npm run build:frontend && npm run build:extension",
+    "dev:backend": "npm --workspace=@alc/backend run dev",
+    "dev:frontend": "npm --workspace=@alc/frontend run dev",
+    "test:backend": "npm --workspace=@alc/backend test"
+  }
+}

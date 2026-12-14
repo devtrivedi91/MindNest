@@ -1,0 +1,17 @@
+{
+  "name": "@alc/extension",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@alc/shared": "*"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "esbuild": "^0.25.1",
+    "typescript": "^5.8.2"
+  }
+}

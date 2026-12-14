@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "AI Learning Companion",
+  "version": "0.1.0",
+  "description": "Capture selected ChatGPT messages or full conversations into your AI Learning Companion library.",
+  "permissions": ["storage", "tabs", "scripting"],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "http://localhost:5000/*"
+  ],
+  "action": {
+    "default_title": "AI Learning Companion",
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+      "js": ["content/content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
