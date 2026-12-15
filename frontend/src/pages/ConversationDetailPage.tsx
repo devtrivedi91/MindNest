@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { Sparkles } from 'lucide-react';
+import { Bot, Sparkles, UserRound } from 'lucide-react';
 import type {
   ConversationDTO,
   GeneratedNoteDraft,
@@ -14,6 +12,7 @@ import type {
 } from '@alc/shared';
 import { api } from '../api/client';
 import { NoteEditor } from '../components/NoteEditor';
+import { RichMarkdown } from '../components/RichMarkdown';
 
 export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -305,34 +304,53 @@ export function ConversationDetailPage() {
             </div>
           </section>
 
-          <section className="stack" aria-label="Captured messages">
+          <section className="conversation-thread" aria-label="Captured messages">
             {messages.map((msg) => {
               const checked = selectedIds.has(msg.id);
+              const isUser = msg.role === 'user';
               return (
-                <label
+                <div
                   key={msg.id}
-                  className={`message-item ${checked ? 'selected' : ''}`}
-                  style={{ cursor: 'pointer' }}
+                  className={`conversation-message ${isUser ? 'from-user' : 'from-assistant'} ${checked ? 'selected' : ''}`}
+                  role="group"
+                  aria-label={`${msg.role} message ${msg.sequence}`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleMessage(msg.id)}
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="row" style={{ marginBottom: '0.4rem' }}>
-                      <span
-                        className={`badge ${msg.role === 'assistant' ? 'badge-accent' : ''}`}
+                  <label className="conversation-select-control">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleMessage(msg.id)}
+                      aria-label={`Select ${msg.role} message ${msg.sequence}`}
+                    />
+                  </label>
+                  <div className="conversation-message-inner">
+                    {!isUser && (
+                      <div className="chat-role-icon assistant-icon" aria-hidden="true">
+                        <Bot size={17} />
+                      </div>
+                    )}
+                    <div className="conversation-message-body">
+                      <div className="chat-message-meta">
+                        <span>{isUser ? 'You' : 'ChatGPT'}</span>
+                        <span className="field-hint">#{msg.sequence}</span>
+                      </div>
+                      <div
+                        className={
+                          isUser
+                            ? 'chat-user-bubble markdown-body'
+                            : 'chat-assistant-content markdown-body'
+                        }
                       >
-                        {msg.role}
-                      </span>
-                      <span className="field-hint">#{msg.sequence}</span>
+                        <RichMarkdown>{msg.content}</RichMarkdown>
+                      </div>
                     </div>
-                    <div className="markdown-body">
-                      <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
-                    </div>
+                    {isUser && (
+                      <div className="chat-role-icon user-icon" aria-hidden="true">
+                        <UserRound size={17} />
+                      </div>
+                    )}
                   </div>
-                </label>
+                </div>
               );
             })}
           </section>

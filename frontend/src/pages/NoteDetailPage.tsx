@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { Bookmark, Edit3, Trash2 } from 'lucide-react';
 import type { NoteDTO, SaveNoteInput, SubjectDTO, TopicDTO } from '@alc/shared';
 import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NoteEditor } from '../components/NoteEditor';
+import { RichMarkdown } from '../components/RichMarkdown';
 
 export function NoteDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -157,7 +156,7 @@ export function NoteDetailPage() {
           {note.content.overview && (
             <section>
               <h2>Overview</h2>
-              <Markdown remarkPlugins={[remarkGfm]}>{note.content.overview}</Markdown>
+            <RichMarkdown>{note.content.overview}</RichMarkdown>
             </section>
           )}
 
@@ -177,7 +176,7 @@ export function NoteDetailPage() {
           {note.content.sections.map((s, i) => (
             <section key={i}>
               <h2>{s.heading}</h2>
-              <Markdown remarkPlugins={[remarkGfm]}>{s.content}</Markdown>
+            <RichMarkdown>{s.content}</RichMarkdown>
             </section>
           ))}
 

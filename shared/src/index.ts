@@ -74,7 +74,7 @@ export const CaptureConversationSchema = z.object({
   externalConversationId: z.string().trim().max(255).optional(),
   originalUrl: z.string().trim().url().max(1000).optional().or(z.literal('')),
   captureMode: z.enum(['full', 'selected', 'manual']).default('full'),
-  messages: z.array(CapturedMessageInputSchema).min(1).max(500),
+  messages: z.array(CapturedMessageInputSchema).min(1).max(2000),
 });
 
 export const ManualImportSchema = z.object({

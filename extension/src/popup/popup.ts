@@ -56,7 +56,10 @@ function renderExtracted() {
   }
 
   convTitleEl.textContent = extracted.title;
-  msgCountEl.textContent = `${extracted.messages.length} messages`;
+  const userCount = extracted.messages.filter((m) => m.role === 'user').length;
+  const assistantCount = extracted.messages.filter((m) => m.role === 'assistant').length;
+  const strat = extracted.debug?.strategy ? ` • ${extracted.debug.strategy}` : '';
+  msgCountEl.textContent = `${extracted.messages.length} msgs (${userCount}U/${assistantCount}A${strat})`;
   confirmCaptureBtn.disabled =
     extracted.messages.length === 0 ||
     (captureMode === 'selected' && selectedIndexes.size === 0);
@@ -145,6 +148,14 @@ async function scanActiveTab(fullScroll = false) {
       showAlert(
         'info',
         `No messages found on this ChatGPT page yet${dbg}. Scroll the chat once, make sure you are inside an open conversation, and click Re-scan Visible.`,
+      );
+    } else if (extracted.messages.every((m) => m.role === 'user')) {
+      const dbg = extracted.debug
+        ? ` [${extracted.debug.strategySummary || extracted.debug.strategy} | ${extracted.debug.details ?? ''}]`
+        : '';
+      showAlert(
+        'info',
+        `Captured only user questions (0 assistant responses). Debug: ${dbg}`,
       );
     } else if (fullScroll) {
       const info = extracted.debug?.scrollInfo

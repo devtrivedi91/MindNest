@@ -238,7 +238,16 @@ export async function generateStructuredNote(
     );
   }
 
-  const totalChars = msgRes.rows.reduce((sum, m) => sum + m.content.length, 0);
+  const omitEmbeddedImagePayloads = (content: string) =>
+    content.replace(
+      /!\[((?:\\.|[^\]])*)\]\(data:image\/(?:svg\+xml|png|jpe?g|webp);base64,[a-z\d+/]+=*\)/gi,
+      (_match, alt: string) => `[Captured image${alt.trim() ? `: ${alt.trim()}` : ''}; image pixels omitted from text note generation]`,
+    );
+  const promptMessages = msgRes.rows.map((message) => ({
+    ...message,
+    content: omitEmbeddedImagePayloads(message.content),
+  }));
+  const totalChars = promptMessages.reduce((sum, m) => sum + m.content.length, 0);
   if (totalChars > MAX_SOURCE_CHARS) {
     throw new HttpError(
       413,
@@ -246,7 +255,7 @@ export async function generateStructuredNote(
     );
   }
 
-  const serializedMessages = msgRes.rows.map((m) => ({
+  const serializedMessages = promptMessages.map((m) => ({
     id: m.id,
     role: m.role,
     sequence: m.sequence,

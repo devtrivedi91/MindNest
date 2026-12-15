@@ -1,6 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
 import type {
   NoteFormat,
@@ -9,6 +7,7 @@ import type {
   SubjectDTO,
   TopicDTO,
 } from '@alc/shared';
+import { RichMarkdown } from './RichMarkdown';
 
 interface NoteEditorProps {
   initialTitle: string;
@@ -254,7 +253,7 @@ export function NoteEditor({
           {content.overview && (
             <section>
               <h3>Overview</h3>
-              <Markdown remarkPlugins={[remarkGfm]}>{content.overview}</Markdown>
+            <RichMarkdown>{content.overview}</RichMarkdown>
             </section>
           )}
 
@@ -274,7 +273,7 @@ export function NoteEditor({
           {content.sections.map((s, idx) => (
             <section key={idx}>
               <h3>{s.heading}</h3>
-              <Markdown remarkPlugins={[remarkGfm]}>{s.content}</Markdown>
+              <RichMarkdown>{s.content}</RichMarkdown>
             </section>
           ))}
 

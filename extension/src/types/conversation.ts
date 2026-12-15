@@ -17,6 +17,7 @@ export interface ExtractedConversation {
     candidateCount: number;
     details?: string;
     scrollInfo?: string;
+    strategySummary?: string;
   };
 }
 

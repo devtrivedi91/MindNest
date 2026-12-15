@@ -58,11 +58,18 @@ function querySelectorAllDeep(
 }
 
 function isChromeOrComposerElement(el: HTMLElement): boolean {
-  return Boolean(
+  if (
     el.closest(
-      'nav, aside, header, footer, form, [contenteditable="true"], [role="dialog"], [data-testid="sidebar"], [data-testid="composer"]',
-    ),
-  );
+      'nav, aside, form, [contenteditable="true"], [role="dialog"], [data-testid="sidebar"], [data-testid="composer"]',
+    )
+  ) {
+    return true;
+  }
+  const header = el.closest('header');
+  if (header && !header.closest('article, [data-testid*="conversation-turn"]')) {
+    return true;
+  }
+  return false;
 }
 
 function serializeTableToMarkdown(tableEl: HTMLElement): string {
@@ -125,6 +132,89 @@ function serializeList(listEl: HTMLElement, depth: number): string {
   return `${depth === 0 ? '\n' : ''}${lines.join('\n')}${depth === 0 ? '\n\n' : ''}`;
 }
 
+const MAX_EMBEDDED_VISUAL_CHARS = 70_000;
+const MAX_SVG_SOURCE_CHARS = 45_000;
+
+function escapeMarkdownAlt(alt: string): string {
+  return alt.replace(/[\\\[\]]/g, '\\$&').replace(/\s+/g, ' ').trim() || 'Image';
+}
+
+function imageMarkdown(alt: string, src: string): string {
+  const safeAlt = escapeMarkdownAlt(alt);
+  if (src.startsWith('data:image/')) {
+    return `\n![${safeAlt}](${src})\n\n`;
+  }
+  const safeSrc = src.replace(/\s/g, '%20').replace(/</g, '%3C').replace(/>/g, '%3E');
+  return `\n![${safeAlt}](<${safeSrc}>)\n\n`;
+}
+
+function canvasImageDataUrl(canvas: HTMLCanvasElement): string | null {
+  try {
+    const dataUrl = canvas.toDataURL('image/png');
+    return dataUrl.length <= MAX_EMBEDDED_VISUAL_CHARS ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+function svgImageDataUrl(svg: SVGSVGElement): string | null {
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  const originalElements = [svg, ...Array.from(svg.querySelectorAll('*'))];
+  const clonedElements = [clone, ...Array.from(clone.querySelectorAll('*'))];
+  const styleProperties = [
+    'color', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width',
+    'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
+    'stroke-opacity', 'opacity', 'font-family', 'font-size', 'font-style',
+    'font-weight', 'text-anchor', 'dominant-baseline', 'visibility', 'display',
+    'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end',
+  ];
+
+  originalElements.forEach((original, index) => {
+    const copy = clonedElements[index] as Element | undefined;
+    if (!copy) return;
+    const computed = svg.ownerDocument.defaultView?.getComputedStyle(original);
+    if (computed) {
+      const declarations: string[] = [];
+      for (const property of styleProperties) {
+        const value = computed.getPropertyValue(property).trim();
+        if (value && !/url\((?!\s*["']?#)/i.test(value)) {
+          declarations.push(`${property}:${value}`);
+        }
+      }
+      if (declarations.length) copy.setAttribute('style', declarations.join(';'));
+    }
+
+    for (const attribute of Array.from(copy.attributes)) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim();
+      if (name.startsWith('on') || name === 'class' || name === 'src') {
+        copy.removeAttribute(attribute.name);
+      } else if ((name === 'href' || name.endsWith(':href')) && !value.startsWith('#')) {
+        copy.removeAttribute(attribute.name);
+      }
+    }
+  });
+
+  clone.querySelectorAll(
+    'script, style, foreignObject, iframe, object, embed, animate, animateMotion, animateTransform, set',
+  ).forEach((element) => element.remove());
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const markup = new XMLSerializer().serializeToString(clone);
+  if (markup.length > MAX_SVG_SOURCE_CHARS) return null;
+
+  try {
+    const bytes = new TextEncoder().encode(markup);
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    const dataUrl = `data:image/svg+xml;base64,${btoa(binary)}`;
+    return dataUrl.length <= MAX_EMBEDDED_VISUAL_CHARS ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+
 function serializeNodeToMarkdown(node: Node, listDepth = 0): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return node.textContent ?? '';
@@ -139,7 +229,6 @@ function serializeNodeToMarkdown(node: Node, listDepth = 0): string {
 
   if (
     tag === 'button' ||
-    tag === 'svg' ||
     tag === 'style' ||
     tag === 'script' ||
     tag === 'textarea' ||
@@ -167,7 +256,8 @@ function serializeNodeToMarkdown(node: Node, listDepth = 0): string {
       const rawCode = codeEl.textContent ?? '';
       return `\n\`\`\`${lang}\n${rawCode.replace(/\n$/, '')}\n\`\`\`\n\n`;
     }
-    return `\n\`\`\`\n${(el.textContent ?? '').trim()}\n\`\`\`\n\n`;
+    const rawPre = (el.innerText || el.textContent || '').trim();
+    return `\n\`\`\`\n${rawPre}\n\`\`\`\n\n`;
   }
 
   if (tag === 'code') {
@@ -189,10 +279,49 @@ function serializeNodeToMarkdown(node: Node, listDepth = 0): string {
     return '\n---\n\n';
   }
 
+  if (tag === 'svg') {
+    const svg = el as unknown as SVGSVGElement;
+    const title = svg.getAttribute('aria-label') || svg.querySelector('title')?.textContent || 'Chart';
+    const dataUrl = svgImageDataUrl(svg);
+    return dataUrl ? imageMarkdown(title, dataUrl) : `\n[${escapeMarkdownAlt(title)} could not be embedded]\n\n`;
+  }
+
+  if (tag === 'canvas') {
+    const canvas = el as HTMLCanvasElement;
+    const title = canvas.getAttribute('aria-label') || canvas.getAttribute('title') || 'Chart';
+    const dataUrl = canvasImageDataUrl(canvas);
+    return dataUrl ? imageMarkdown(title, dataUrl) : `\n[${escapeMarkdownAlt(title)} preview unavailable]\n\n`;
+  }
+
   if (tag === 'img') {
-    const src = el.getAttribute('src') || '';
-    const alt = el.getAttribute('alt') || 'image';
-    return src ? `![${alt}](${src})` : '';
+    const image = el as HTMLImageElement;
+    const src = image.currentSrc || image.getAttribute('src') || '';
+    const alt = image.getAttribute('alt') || image.getAttribute('title') || 'Image';
+    if (!src) return '';
+    if (src.startsWith('data:image/')) {
+      const isSupportedImage =
+        /^data:image\/(?:svg\+xml|png|jpe?g|webp);base64,[a-z\d+/]+=*$/i.test(src);
+      return isSupportedImage && src.length <= MAX_EMBEDDED_VISUAL_CHARS
+        ? imageMarkdown(alt, src)
+        : `\n[${escapeMarkdownAlt(alt)} image omitted]\n\n`;
+    }
+    if (src.startsWith('blob:')) {
+      const canvas = image.ownerDocument.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      if (context && canvas.width && canvas.height) {
+        try {
+          context.drawImage(image, 0, 0);
+          const dataUrl = canvasImageDataUrl(canvas);
+          if (dataUrl) return imageMarkdown(alt, dataUrl);
+        } catch {
+          // Some blob-backed images cannot be exported from a canvas.
+        }
+      }
+      return `\n[${escapeMarkdownAlt(alt)} image preview unavailable]\n\n`;
+    }
+    return imageMarkdown(alt, src);
   }
 
   const childList = el.shadowRoot
@@ -248,46 +377,45 @@ function cleanTitle(rawTitle: string): string {
 }
 
 function detectRole(el: HTMLElement, index: number): 'user' | 'assistant' {
-  const attrsToInspect = [
-    el,
-    el.parentElement,
-    el.parentElement?.parentElement,
-    el.closest('[data-message-author-role], [data-turn], [data-testid]'),
-  ].filter(Boolean) as HTMLElement[];
-
-  for (const target of attrsToInspect) {
+  for (let target: HTMLElement | null = el; target; target = target.parentElement) {
     const roleAttr =
       target.getAttribute('data-message-author-role') ||
       target.getAttribute('data-turn');
     if (roleAttr === 'user' || roleAttr === 'assistant') {
       return roleAttr;
     }
+    const contentSearchKey =
+      target.getAttribute('data-content-search-unit-key') ||
+      target.getAttribute('data-chatgpt-search-unit-key') ||
+      '';
+    if (contentSearchKey.endsWith(':user')) return 'user';
+    if (contentSearchKey.endsWith(':assistant')) return 'assistant';
+    if (target.matches('[data-user-message-bubble="true"]')) return 'user';
+    if (target.hasAttribute('data-response-body')) return 'assistant';
     const testId = target.getAttribute('data-testid') || '';
-    if (testId.includes('user')) return 'user';
-    if (testId.includes('assistant')) return 'assistant';
+    if (testId.toLowerCase().includes('user')) return 'user';
+    if (testId.toLowerCase().includes('assistant')) return 'assistant';
+    const ariaLabel = (target.getAttribute('aria-label') || '').toLowerCase();
+    if (ariaLabel.includes('you said')) return 'user';
+    if (ariaLabel.includes('chatgpt said')) return 'assistant';
   }
 
-  const nestedRoleEl = el.querySelector<HTMLElement>(
-    '[data-message-author-role], [data-turn]',
-  );
-  const nestedRole =
-    nestedRoleEl?.getAttribute('data-message-author-role') ||
-    nestedRoleEl?.getAttribute('data-turn');
-  if (nestedRole === 'user' || nestedRole === 'assistant') {
-    return nestedRole;
-  }
-
-  const turnScope = el.closest('article, section') ?? el;
+  const turnScope = el.closest('article, section, [data-testid*="conversation-turn"]') ?? el;
   const srText = (turnScope.querySelector('.sr-only')?.textContent || '').toLowerCase();
   if (srText.includes('you said')) return 'user';
   if (srText.includes('chatgpt said')) return 'assistant';
 
-  const classBlob = `${el.className || ''} ${el.parentElement?.className || ''}`;
+  const classNames: string[] = [];
+  for (let target: HTMLElement | null = el; target; target = target.parentElement) {
+    classNames.push(String(target.className || '').toLowerCase());
+    if (target.tagName === 'MAIN') break;
+  }
   if (
-    classBlob.includes('user-message') ||
-    classBlob.includes('bg-token-message-surface') ||
-    classBlob.includes('items-end') ||
-    classBlob.includes('justify-end')
+    classNames.some((classes) =>
+      ['user-message', 'bg-token-message-surface', 'items-end', 'justify-end'].some(
+        (name) => classes.includes(name),
+      ),
+    )
   ) {
     return 'user';
   }
@@ -300,7 +428,16 @@ function detectRole(el: HTMLElement, index: number): 'user' | 'assistant' {
     return 'assistant';
   }
 
-  if (el.querySelector('.markdown, .prose')) return 'assistant';
+  if (
+    el.matches(
+      'button[aria-label*="Copy"], button[aria-label*="Good response"], button[aria-label*="Read aloud"], button[data-testid*="copy"]',
+    ) ||
+    el.querySelector(
+      '.markdown, .prose, button[aria-label*="Copy"], button[aria-label*="Good response"], button[aria-label*="Read aloud"], button[data-testid*="copy"]',
+    )
+  ) {
+    return 'assistant';
+  }
   if (el.querySelector('.whitespace-pre-wrap')) return 'user';
 
   return index % 2 === 0 ? 'user' : 'assistant';
@@ -314,8 +451,14 @@ function filterOutNested(elements: HTMLElement[]): HTMLElement[] {
   );
 }
 
+function filterToInnermost(elements: HTMLElement[]): HTMLElement[] {
+  const eligible = elements.filter((el) => !isChromeOrComposerElement(el));
+  return eligible.filter(
+    (el) => !eligible.some((other) => other !== el && el.contains(other)),
+  );
+}
+
 function extractNodeContent(node: HTMLElement): string {
-  // Collect ALL non-nested content blocks inside a turn rather than stopping at the first one
   const contentBlocks = node.matches('.markdown, .prose, .whitespace-pre-wrap')
     ? [node]
     : filterOutNested(
@@ -337,80 +480,174 @@ function extractNodeContent(node: HTMLElement): string {
     })
     .filter(Boolean);
 
-  return parts.join('\n\n');
+  if (parts.length > 0) {
+    return parts.join('\n\n');
+  }
+
+  // Fallback to full node if matched sub-blocks were empty placeholders
+  const fullMd = serializeNodeToMarkdown(node)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (fullMd) return fullMd;
+  return (node.innerText || node.textContent || '').trim();
+}
+
+function extractMessagesFromCandidates(candidates: HTMLElement[]): ExtractedMessage[] {
+  const extracted: ExtractedMessage[] = [];
+  const seenKeys = new Set<string>();
+
+  candidates.forEach((node, idx) => {
+    const content = extractNodeContent(node);
+    if (!content) return;
+
+    const role = detectRole(node, idx);
+    const externalId =
+      node.getAttribute('data-message-id') ||
+      node.getAttribute('data-turn-id') ||
+      node.querySelector<HTMLElement>('[data-message-id]')?.getAttribute('data-message-id') ||
+      node.getAttribute('data-testid') ||
+      `msg-${extracted.length + 1}`;
+
+    const dedupeKey = `${externalId}:${role}:${content.slice(0, 80)}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+
+    extracted.push({
+      externalId,
+      role,
+      content,
+      sequence: extracted.length + 1,
+      contentType: 'markdown',
+    });
+  });
+
+  return extracted;
 }
 
 export function extractChatGptConversation(doc: Document, url: string): ExtractedConversation {
-  const strategies: Array<{ name: string; selector: string }> = [
+  const newLayoutNodes = querySelectorAllDeep(
+    doc,
+    '[data-content-search-unit-key$=":user"], [data-content-search-unit-key$=":assistant"], [data-user-message-bubble="true"], [data-response-body]',
+  );
+  const newLayoutCandidates = filterOutNested(newLayoutNodes);
+
+  const strategies: Array<{
+    name: string;
+    priority: number;
+    getCandidates: () => HTMLElement[];
+  }> = [
+    {
+      name: 'chatgpt-new-layout',
+      priority: 7,
+      getCandidates: () => newLayoutCandidates,
+    },
     {
       name: 'data-message-author-role',
-      selector: '[data-message-author-role="user"], [data-message-author-role="assistant"]',
+      priority: 6,
+      getCandidates: () =>
+        filterOutNested(
+          querySelectorAllDeep(
+            doc,
+            '[data-message-author-role="user"], [data-message-author-role="assistant"]',
+          ),
+        ),
     },
     {
       name: 'conversation-turn',
-      selector: '[data-testid*="conversation-turn"], [data-turn-id]',
+      priority: 5,
+      getCandidates: () =>
+        filterOutNested(
+          querySelectorAllDeep(
+            doc,
+            '[data-testid*="conversation-turn"], [data-turn-id]',
+          ),
+        ),
     },
     {
       name: 'data-turn',
-      selector: '[data-turn="user"], [data-turn="assistant"]',
+      priority: 4,
+      getCandidates: () =>
+        filterOutNested(
+          querySelectorAllDeep(doc, '[data-turn="user"], [data-turn="assistant"]'),
+        ),
     },
     {
       name: 'data-message-id',
-      selector: '[data-message-id]',
-    },
-    {
-      name: 'semantic-articles-sections',
-      selector: 'article, section',
+      priority: 3,
+      getCandidates: () =>
+        filterOutNested(querySelectorAllDeep(doc, '[data-message-id]')),
     },
     {
       name: 'content-blocks',
-      selector: '.markdown, .prose, .whitespace-pre-wrap',
+      priority: 2,
+      getCandidates: () =>
+        filterToInnermost(
+          querySelectorAllDeep(
+            doc,
+            '.markdown, .prose, .whitespace-pre-wrap, [data-message-content]',
+          ).filter((el) => !el.closest('[role="radiogroup"], pre, table, blockquote')),
+        ),
+    },
+    {
+      name: 'semantic-articles-sections',
+      priority: 1,
+      getCandidates: () =>
+        filterOutNested(querySelectorAllDeep(doc, 'article, section')),
     },
   ];
 
-  let chosenStrategy = 'none';
-  let candidates: HTMLElement[] = [];
-  let messages: ExtractedMessage[] = [];
-
-  for (const s of strategies) {
-    const found = filterOutNested(querySelectorAllDeep(doc, s.selector));
-    if (found.length === 0) continue;
-
-    const extractedForStrategy: ExtractedMessage[] = [];
-    const seenKeys = new Set<string>();
-
-    found.forEach((node, idx) => {
-      const content = extractNodeContent(node);
-      if (!content) return;
-
-      const role = detectRole(node, idx);
-      const externalId =
-        node.getAttribute('data-message-id') ||
-        node.getAttribute('data-turn-id') ||
-        node.querySelector<HTMLElement>('[data-message-id]')?.getAttribute('data-message-id') ||
-        node.getAttribute('data-testid') ||
-        `msg-${extractedForStrategy.length + 1}`;
-
-      const dedupeKey = `${externalId}:${role}:${content.slice(0, 80)}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
-
-      extractedForStrategy.push({
-        externalId,
-        role,
-        content,
-        sequence: extractedForStrategy.length + 1,
-        contentType: 'markdown',
-      });
-    });
-
-    if (extractedForStrategy.length > 0) {
-      chosenStrategy = s.name;
-      candidates = found;
-      messages = extractedForStrategy;
-      break;
-    }
+  interface CandidateResult {
+    name: string;
+    priority: number;
+    candidateCount: number;
+    messages: ExtractedMessage[];
+    hasBothRoles: boolean;
+    totalChars: number;
   }
+
+  const results: CandidateResult[] = [];
+  for (const s of strategies) {
+    const found = s.getCandidates();
+    if (found.length === 0) continue;
+    const extracted = extractMessagesFromCandidates(found);
+    if (extracted.length === 0) continue;
+
+    const userCount = extracted.filter((m) => m.role === 'user').length;
+    const assistantCount = extracted.filter((m) => m.role === 'assistant').length;
+    const totalChars = extracted.reduce((sum, m) => sum + m.content.length, 0);
+
+    results.push({
+      name: s.name,
+      priority: s.priority,
+      candidateCount: found.length,
+      messages: extracted,
+      hasBothRoles: userCount > 0 && assistantCount > 0,
+      totalChars,
+    });
+  }
+
+  results.sort((a, b) => {
+    if (a.hasBothRoles !== b.hasBothRoles) return a.hasBothRoles ? -1 : 1;
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    if (a.totalChars !== b.totalChars) return b.totalChars - a.totalChars;
+    return a.messages.length - b.messages.length;
+  });
+
+  const winner = results[0];
+
+  const mainChildrenSummary = Array.from(
+    (doc.querySelector('main') ?? doc.body)?.children ?? [],
+  )
+    .slice(0, 6)
+    .map((el) => `${el.tagName.toLowerCase()}.${String((el as HTMLElement).className || '').split(' ').slice(0, 2).join('.')}`)
+    .join('|');
+
+  const strategySummary = results
+    .map(
+      (r) =>
+        `${r.name}:${r.messages.filter((m) => m.role === 'user').length}U/${r.messages.filter((m) => m.role === 'assistant').length}A(cand=${r.candidateCount})`,
+    )
+    .join(' ; ');
 
   const diagCounts = [
     `art=${doc.querySelectorAll('article').length}`,
@@ -419,6 +656,8 @@ export function extractChatGptConversation(doc: Document, url: string): Extracte
     `prose=${doc.querySelectorAll('.prose').length}`,
     `prewrap=${doc.querySelectorAll('.whitespace-pre-wrap').length}`,
     `ifr=${doc.querySelectorAll('iframe').length}`,
+    `newchat=${newLayoutNodes.length}`,
+    `main=${mainChildrenSummary}`,
   ].join(',');
 
   return {
@@ -426,11 +665,12 @@ export function extractChatGptConversation(doc: Document, url: string): Extracte
     source: 'chatgpt',
     externalConversationId: extractConversationIdFromUrl(url),
     originalUrl: url,
-    messages,
+    messages: winner?.messages ?? [],
     debug: {
-      strategy: chosenStrategy,
-      candidateCount: candidates.length,
+      strategy: winner?.name ?? 'none',
+      candidateCount: winner?.candidateCount ?? 0,
       details: diagCounts,
+      strategySummary,
     },
   };
 }
@@ -496,7 +736,8 @@ function findChatScrollContainer(doc: Document): {
 
   for (const candidate of candidates) {
     const prev = candidate.scrollTop;
-    const probeTarget = prev > 20 ? 0 : Math.min(120, candidate.scrollHeight - candidate.clientHeight);
+    const probeTarget =
+      prev > 20 ? 0 : Math.min(120, candidate.scrollHeight - candidate.clientHeight);
     const moved = tryMoveScroll(candidate, probeTarget);
     setScrollInstant(candidate, prev);
     if (moved) {
@@ -545,7 +786,6 @@ export async function extractFullChatGptConversationWithScroll(
     mergeSnapshot(lastSnapshot);
     const stepSize = Math.max(200, Math.floor((scroller.clientHeight || 600) * 0.55));
 
-    // Step upward from current position to 0 so lazy/virtualized loaders trigger
     while (scroller.scrollTop > 0 && steps < 120) {
       setScrollInstant(scroller, Math.max(0, scroller.scrollTop - stepSize));
       steps++;
@@ -557,7 +797,6 @@ export async function extractFullChatGptConversationWithScroll(
     await sleep(450);
     mergeSnapshot(extractChatGptConversation(doc, url));
 
-    // Step downward from 0 to bottom
     while (
       scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 10 &&
       steps < 260
@@ -603,6 +842,7 @@ export async function extractFullChatGptConversationWithScroll(
       strategy: lastSnapshot.debug?.strategy ?? 'unknown',
       candidateCount: lastSnapshot.debug?.candidateCount ?? 0,
       details: lastSnapshot.debug?.details,
+      strategySummary: lastSnapshot.debug?.strategySummary,
       scrollInfo: `${scroller.tagName.toLowerCase()} moved=${moved} h=${scroller.scrollHeight}/${scroller.clientHeight} steps=${steps} chars=${totalChars}`,
     },
   };
