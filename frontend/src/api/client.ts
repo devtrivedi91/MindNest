@@ -127,7 +127,7 @@ export const api = {
       status: string;
       database: string;
       aiConfigured: boolean;
-      aiProvider: 'ollama' | 'openai';
+      aiProvider: 'ollama' | 'openai' | 'gemini';
       aiModel: string;
     }>('/health', {
       skipAuthRetry: true,
@@ -224,11 +224,17 @@ export const api = {
 
   generateNote: (body: GenerateNoteRequest) =>
     request<{
+      drafts: Array<{ draft: GeneratedNoteDraft; sourceMessageIds: string[] }>;
+      /** Backward-compatible first-draft alias. */
       draft: GeneratedNoteDraft;
       promptVersion: string;
       sourceConversationId: string;
       sourceMessageIds: string[];
-    }>('/notes/generate', { method: 'POST', body: JSON.stringify(body) }),
+    }>('/notes/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(610_000),
+    }),
 
   listNotes: (filters?: { subjectId?: string; topicId?: string; bookmarked?: boolean }) => {
     const params = new URLSearchParams();

@@ -14,6 +14,16 @@ import { api } from '../api/client';
 import { NoteEditor } from '../components/NoteEditor';
 import { RichMarkdown } from '../components/RichMarkdown';
 
+const MAX_NOTE_SOURCE_CHARS = 80_000;
+
+function getNoteSourceText(content: string): string {
+  return content.replace(
+    /!\[((?:\\.|[^\]])*)\]\(data:image\/(?:svg\+xml|png|jpe?g|webp);base64,[a-z\d+/]+=*\)/gi,
+    (_match, alt: string) =>
+      `[Captured image${alt.trim() ? `: ${alt.trim()}` : ''}; image pixels omitted from text note generation]`,
+  );
+}
+
 export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -23,15 +33,18 @@ export function ConversationDetailPage() {
   const [subjects, setSubjects] = useState<SubjectDTO[]>([]);
   const [topics, setTopics] = useState<TopicDTO[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [noteType, setNoteType] = useState<NoteFormat>('detailed');
+  const [noteType, setNoteType] = useState<NoteFormat>('quick_revision');
   const [customInstructions, setCustomInstructions] = useState('');
+  const [includeHelpfulContext, setIncludeHelpfulContext] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [draft, setDraft] = useState<{
+  const [drafts, setDrafts] = useState<Array<{
     generated: GeneratedNoteDraft;
     sourceMessageIds: string[];
-  } | null>(null);
+  }> | null>(null);
+  const [editingDraftIndex, setEditingDraftIndex] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -63,7 +76,7 @@ export function ConversationDetailPage() {
     () =>
       messages
         .filter((m) => selectedIds.has(m.id))
-        .reduce((sum, m) => sum + m.content.length, 0),
+        .reduce((sum, m) => sum + getNoteSourceText(m.content).length, 0),
     [messages, selectedIds],
   );
 
@@ -77,8 +90,9 @@ export function ConversationDetailPage() {
   };
 
   const handleGenerate = async () => {
-    if (!id || selectedIds.size === 0) return;
+    if (!id || selectedIds.size === 0 || selectedChars > MAX_NOTE_SOURCE_CHARS) return;
     setError(null);
+    setStatus(null);
     setGenerating(true);
     try {
       const orderedIds = messages
@@ -89,13 +103,24 @@ export function ConversationDetailPage() {
         selectedMessageIds: orderedIds,
         noteType,
         customInstructions: customInstructions.trim() || undefined,
+        includeHelpfulContext,
       });
-      setDraft({
-        generated: res.draft,
-        sourceMessageIds: res.sourceMessageIds,
-      });
+      const generatedDrafts = res.drafts?.length
+        ? res.drafts
+        : [{ draft: res.draft, sourceMessageIds: res.sourceMessageIds }];
+      setDrafts(generatedDrafts.map((entry) => ({
+        generated: entry.draft,
+        sourceMessageIds: entry.sourceMessageIds,
+      })));
+      setEditingDraftIndex(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI note generation failed.');
+      setError(
+        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+          ? 'AI note generation timed out after 10 minutes. Try a smaller conversation or check your AI provider connection.'
+          : err instanceof Error
+            ? err.message
+            : 'AI note generation failed.',
+      );
     } finally {
       setGenerating(false);
     }
@@ -104,7 +129,7 @@ export function ConversationDetailPage() {
   const handleManualDraftFromSelection = () => {
     const selectedMsgs = messages.filter((m) => selectedIds.has(m.id));
     if (selectedMsgs.length === 0) return;
-    setDraft({
+    setDrafts([{
       sourceMessageIds: selectedMsgs.map((m) => m.id),
       generated: {
         schemaVersion: 1,
@@ -125,14 +150,25 @@ export function ConversationDetailPage() {
           uncertainties: [],
         },
       },
-    });
+    }]);
+    setEditingDraftIndex(0);
   };
 
   const handleSaveNote = async (payload: SaveNoteInput) => {
+    if (!drafts || editingDraftIndex === null) return;
     setSaving(true);
     try {
       const res = await api.saveNote(payload);
-      navigate(`/notes/${res.note.id}`);
+      const remainingDrafts = drafts.filter((_, index) => index !== editingDraftIndex);
+      if (remainingDrafts.length === 0) {
+        setDrafts(null);
+        setEditingDraftIndex(null);
+        navigate(`/notes/${res.note.id}`);
+      } else {
+        setDrafts(remainingDrafts);
+        setEditingDraftIndex(null);
+        setStatus(`Saved “${res.note.title}”. ${remainingDrafts.length} topic note${remainingDrafts.length === 1 ? '' : 's'} left to review.`);
+      }
     } finally {
       setSaving(false);
     }
@@ -175,32 +211,84 @@ export function ConversationDetailPage() {
           {error}
         </div>
       )}
-
-      {draft ? (
-        <div className="stack">
-          <div className="row-between">
-            <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
-              Review & Edit Draft Before Saving
-            </h2>
-            <button type="button" className="btn btn-sm" onClick={() => setDraft(null)}>
-              ← Back to message selection
-            </button>
-          </div>
-          <NoteEditor
-            initialTitle={draft.generated.title}
-            initialNoteType={noteType}
-            initialContent={draft.generated.content}
-            sourceConversationId={conversation?.id}
-            sourceConversationTitle={conversation?.title}
-            sourceMessageIds={draft.sourceMessageIds}
-            subjects={subjects}
-            topics={topics}
-            saving={saving}
-            submitLabel="Confirm & Save Note"
-            onSave={handleSaveNote}
-            onCancel={() => setDraft(null)}
-          />
+      {status && (
+        <div className="alert alert-info" role="status">
+          {status}
         </div>
+      )}
+
+      {drafts !== null ? (
+        editingDraftIndex !== null && drafts[editingDraftIndex] ? (
+          <div className="stack">
+            <div className="row-between">
+              <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
+                Review & Edit Topic Note
+              </h2>
+              <button type="button" className="btn btn-sm" onClick={() => setEditingDraftIndex(null)}>
+                ← Back to topic notes
+              </button>
+            </div>
+            <NoteEditor
+              initialTitle={drafts[editingDraftIndex].generated.title}
+              initialNoteType={noteType}
+              initialContent={drafts[editingDraftIndex].generated.content}
+              sourceConversationId={conversation?.id}
+              sourceConversationTitle={conversation?.title}
+              sourceMessageIds={drafts[editingDraftIndex].sourceMessageIds}
+              subjects={subjects}
+              topics={topics}
+              saving={saving}
+              submitLabel="Confirm & Save This Note"
+              onSave={handleSaveNote}
+              onCancel={() => setEditingDraftIndex(null)}
+            />
+          </div>
+        ) : (
+          <section className="stack">
+            <div className="row-between">
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>Review Topic Notes</h2>
+                <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
+                  Each note is separate. Open, edit, and save the topics you want to keep.
+                </p>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => setDrafts(null)}>
+                ← Back to message selection
+              </button>
+            </div>
+            {drafts.length === 0 ? (
+              <div className="card">All topic notes have been saved.</div>
+            ) : (
+              drafts.map((entry, index) => (
+                <article className="card stack" key={`${entry.generated.title}-${index}`}>
+                  <div className="row-between">
+                    <div>
+                      <h3 style={{ margin: 0 }}>{entry.generated.title}</h3>
+                      <p className="field-hint" style={{ margin: '0.25rem 0 0' }}>
+                        {entry.sourceMessageIds.length} source message{entry.sourceMessageIds.length === 1 ? '' : 's'}
+                        {entry.generated.content.sections.length > 0 &&
+                          ` · ${entry.generated.content.sections.length} section${entry.generated.content.sections.length === 1 ? '' : 's'}`}
+                      </p>
+                    </div>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditingDraftIndex(index)}>
+                      Review & Edit
+                    </button>
+                  </div>
+                  {entry.generated.content.overview && (
+                    <RichMarkdown>{entry.generated.content.overview}</RichMarkdown>
+                  )}
+                  {entry.generated.content.sections.length > 0 && (
+                    <ul style={{ marginBlock: 0 }}>
+                      {entry.generated.content.sections.map((section, sectionIndex) => (
+                        <li key={`${section.heading}-${sectionIndex}`}>{section.heading}</li>
+                      ))}
+                    </ul>
+                  )}
+                </article>
+              ))
+            )}
+          </section>
+        )
       ) : (
         <>
           <section className="card stack">
@@ -213,6 +301,11 @@ export function ConversationDetailPage() {
                   Selected: <strong>{selectedIds.size}</strong> of {messages.length} messages (~
                   {selectedChars.toLocaleString()} chars)
                 </p>
+                {selectedChars > MAX_NOTE_SOURCE_CHARS && (
+                  <p className="field-hint" style={{ color: 'var(--danger)' }} role="status">
+                    Selection is over the 80,000 character generation limit. Select fewer messages.
+                  </p>
+                )}
               </div>
 
               <div className="row">
@@ -281,16 +374,30 @@ export function ConversationDetailPage() {
               </div>
             </div>
 
+            <div className="form-group" style={{ marginBlockEnd: 0 }}>
+              <label className="row" style={{ gap: '0.55rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={includeHelpfulContext}
+                  onChange={(event) => setIncludeHelpfulContext(event.target.checked)}
+                />
+                <span>Add helpful context when needed</span>
+              </label>
+              <p className="field-hint" style={{ margin: '0.25rem 0 0 1.55rem' }}>
+                Questions provide context; assistant replies provide the answers. Related turns become separate concise topic notes. Helpful AI additions are labeled “Additional Context”.
+              </p>
+            </div>
+
             <div className="row">
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={selectedIds.size === 0 || generating}
+                disabled={selectedIds.size === 0 || selectedChars > MAX_NOTE_SOURCE_CHARS || generating}
                 onClick={handleGenerate}
               >
                 <Sparkles size={16} aria-hidden="true" />
                 <span>
-                  {generating ? 'Generating notes...' : 'Generate AI Study Note'}
+                  {generating ? 'Generating topic notes...' : 'Generate AI Topic Notes'}
                 </span>
               </button>
               <button
@@ -302,6 +409,11 @@ export function ConversationDetailPage() {
                 Keep Exact Text as Note (No AI Rewrite)
               </button>
             </div>
+            {generating && (
+              <p className="field-hint" role="status" style={{ margin: '-0.5rem 0 0' }}>
+                Large chats or the model’s first load can take several minutes. Keep this page open while Ollama works.
+              </p>
+            )}
           </section>
 
           <section className="conversation-thread" aria-label="Captured messages">

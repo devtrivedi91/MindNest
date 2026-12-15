@@ -14,12 +14,14 @@ const EnvSchema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
   EXTENSION_ORIGIN: z.string().optional().default(''),
-  AI_PROVIDER: z.enum(['ollama', 'openai']).default('ollama'),
+  AI_PROVIDER: z.enum(['ollama', 'openai', 'gemini']).default('ollama'),
   OLLAMA_BASE_URL: z.string().default('http://localhost:11434/v1'),
   OLLAMA_MODEL: z.string().default('llama3.2'),
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_BASE_URL: z.string().optional().default(''),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -45,4 +47,6 @@ export const env = {
   openaiApiKey: parsed.data.OPENAI_API_KEY,
   openaiBaseUrl: parsed.data.OPENAI_BASE_URL,
   openaiModel: parsed.data.OPENAI_MODEL,
+  geminiApiKey: parsed.data.GEMINI_API_KEY,
+  geminiModel: parsed.data.GEMINI_MODEL,
 };

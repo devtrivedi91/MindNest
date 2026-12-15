@@ -12,7 +12,7 @@ export function DashboardPage() {
   const [notes, setNotes] = useState<NoteDTO[]>([]);
   const [aiStatus, setAiStatus] = useState<{
     configured: boolean;
-    provider: 'ollama' | 'openai';
+    provider: 'ollama' | 'openai' | 'gemini';
     model: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,17 +72,26 @@ export function DashboardPage() {
 
       {aiStatus && !aiStatus.configured && (
         <div className="alert alert-info">
-          <strong>AI generation status:</strong> Set <code>OPENAI_API_KEY</code> (or
-          switch <code>AI_PROVIDER=ollama</code>) in <code>backend/.env</code> to enable AI
-          note generation. Capturing conversations and creating/editing notes manually work
-          right now.
+          <strong>AI generation status:</strong>{' '}
+          {aiStatus.provider === 'gemini' ? (
+            <>Set <code>GEMINI_API_KEY</code> in <code>backend/.env</code>.</>
+          ) : aiStatus.provider === 'openai' ? (
+            <>Set <code>OPENAI_API_KEY</code> in <code>backend/.env</code>.</>
+          ) : (
+            <>Start Ollama and ensure the configured model is available.</>
+          )}{' '}
+          Capturing conversations and creating/editing notes manually work right now.
         </div>
       )}
 
       {aiStatus?.configured && (
         <div className="alert alert-success">
           <strong>AI Provider active:</strong>{' '}
-          {aiStatus.provider === 'ollama' ? 'Local Ollama' : 'OpenAI'} (
+          {aiStatus.provider === 'ollama'
+            ? 'Local Ollama'
+            : aiStatus.provider === 'gemini'
+              ? 'Google Gemini'
+              : 'OpenAI'} (
           <code>{aiStatus.model}</code>)
         </div>
       )}

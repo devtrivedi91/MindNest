@@ -175,9 +175,10 @@ export type GeneratedNoteDraft = z.infer<typeof GeneratedNoteDraftSchema>;
 
 export const GenerateNoteRequestSchema = z.object({
   conversationId: z.string().uuid(),
-  selectedMessageIds: z.array(z.string().uuid()).min(1).max(100),
-  noteType: NoteFormatSchema.default('detailed'),
+  selectedMessageIds: z.array(z.string().uuid()).min(1).max(2_000),
+  noteType: NoteFormatSchema.default('quick_revision'),
   customInstructions: z.string().trim().max(2_000).optional(),
+  includeHelpfulContext: z.boolean().default(true),
 });
 
 export const SaveNoteSchema = z.object({
