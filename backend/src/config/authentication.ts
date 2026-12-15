@@ -9,6 +9,7 @@ export const REFRESH_COOKIE_NAME = 'alc_refresh_token';
 export interface AccessTokenPayload {
   sub: string;
   email: string;
+  sid: string;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -30,7 +31,7 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
 
 export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(
-    { email: payload.email },
+    { email: payload.email, sid: payload.sid },
     env.jwtSigningSecret,
     {
       subject: payload.sub,
@@ -49,13 +50,19 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
     algorithms: ['HS256'],
   });
 
-  if (typeof decoded === 'string' || !decoded.sub || typeof decoded.email !== 'string') {
+  if (
+    typeof decoded === 'string' ||
+    !decoded.sub ||
+    typeof decoded.email !== 'string' ||
+    typeof decoded.sid !== 'string'
+  ) {
     throw new Error('Invalid access token claims');
   }
 
   return {
     sub: decoded.sub,
     email: decoded.email,
+    sid: decoded.sid,
   };
 }
 

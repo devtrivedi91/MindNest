@@ -530,7 +530,6 @@ textarea {
   padding: 0.75rem 0.85rem;
   border: 1px solid transparent;
   border-radius: 14px;
-  cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
@@ -663,6 +662,42 @@ textarea {
   background: var(--bg-hover);
 }
 
+.session-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.session-device-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  color: #c7d2fe;
+  background: var(--accent-soft);
+}
+
+.session-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-top: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
 /* Native Modal Dialog */
 dialog.app-dialog {
   background: var(--bg-card);
@@ -747,5 +782,19 @@ dialog.app-dialog h1 {
 
   .chat-user-bubble {
     padding: 0.6rem 0.75rem;
+  }
+
+  .session-row {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    padding: 0.8rem;
+  }
+
+  .session-row-main {
+    flex-basis: calc(100% - 50px);
+  }
+
+  .session-row > .btn {
+    margin-inline-start: 46px;
   }
 }

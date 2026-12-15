@@ -23,6 +23,16 @@ export interface UserDTO {
   createdAt: string;
 }
 
+export interface SessionDTO {
+  id: string;
+  clientType: 'web' | 'extension';
+  userAgent: string | null;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
 // ---- Subjects & Topics ----
 export const SubjectInputSchema = z.object({
   name: z.string().trim().min(1).max(120),

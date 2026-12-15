@@ -8,6 +8,7 @@ import type {
   NoteDTO,
   SaveNoteInput,
   SearchResultDTO,
+  SessionDTO,
   SubjectDTO,
   SubjectInput,
   TopicDTO,
@@ -19,7 +20,7 @@ import type {
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
 let accessToken: string | null = null;
-let refreshInFlight: Promise<string | null> | null = null;
+let refreshInFlight: Promise<{ user: UserDTO; accessToken: string } | null> | null = null;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
@@ -40,7 +41,7 @@ export class ApiError extends Error {
   }
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+function refreshSession(): Promise<{ user: UserDTO; accessToken: string } | null> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     try {
@@ -54,9 +55,9 @@ async function refreshAccessToken(): Promise<string | null> {
         accessToken = null;
         return null;
       }
-      const data = (await res.json()) as { accessToken: string };
+      const data = (await res.json()) as { user: UserDTO; accessToken: string };
       accessToken = data.accessToken;
-      return accessToken;
+      return data;
     } catch {
       accessToken = null;
       return null;
@@ -65,6 +66,11 @@ async function refreshAccessToken(): Promise<string | null> {
     }
   })();
   return refreshInFlight;
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  const session = await refreshSession();
+  return session?.accessToken ?? null;
 }
 
 async function request<T>(
@@ -141,12 +147,13 @@ export const api = {
       skipAuthRetry: true,
     }),
 
-  refresh: () =>
-    request<{ user: UserDTO; accessToken: string }>('/auth/refresh', {
-      method: 'POST',
-      body: JSON.stringify({ clientType: 'web' }),
-      skipAuthRetry: true,
-    }),
+  refresh: async () => {
+    const session = await refreshSession();
+    if (!session) {
+      throw new ApiError(401, 'Session expired or unavailable. Please sign in again.');
+    }
+    return session;
+  },
 
   logout: () =>
     request<void>('/auth/logout', {
@@ -161,6 +168,11 @@ export const api = {
       '/auth/extension-token',
       { method: 'POST' },
     ),
+
+  listSessions: () => request<{ sessions: SessionDTO[] }>('/auth/sessions'),
+  revokeSession: (id: string) =>
+    request<void>(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  revokeAllSessions: () => request<void>('/auth/sessions', { method: 'DELETE' }),
 
   listSubjects: () => request<{ subjects: SubjectDTO[] }>('/subjects'),
   createSubject: (body: SubjectInput) =>
